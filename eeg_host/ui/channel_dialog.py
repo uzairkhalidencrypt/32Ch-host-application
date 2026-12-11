@@ -2,12 +2,15 @@
 32-Channel ADS1299 Configuration, Lead-Off & Impedance Measurement Dialog.
 
 Implements:
+  - Full bilingual EN/ZH UI via `i18n`
+  - Auto-pause & auto-resume streaming around configuration commands (prevents BUSY errors)
+  - Quick chip selection (CH1-8, CH9-16, CH17-24, CH25-32) + Select All / Clear
   - Per-channel Gain (1..24), Mode (0..8), SRB2, BIAS_P, BIAS_N
-  - Safe flag-preserving updates via `SessionManager.update_channel_flags_preserving`
   - Global BIAS amplifier (SET_BIAS), SRB1 (SET_SRB1), Sample Rate (SET_RATE), Test Signal
-  - Lead-Off Detection (LEADOFF_START/STOP/READ)
-  - Electrode-Reference Impedance Sweep (IMPEDANCE_MEASURE) with OL (0xFFFFFFFF) handling
+  - Lead-Off Detection (LEADOFF_START/STOP/READ) & Electrode Impedance (IMPEDANCE_MEASURE)
 """
+
+from typing import Callable
 
 from ..core.session_mgr import CommandError, SessionManager
 from ..protocol.constants import (
@@ -17,6 +20,7 @@ from ..protocol.constants import (
     LEADOFF_CURRENT_NAMES,
     SUPPORTED_SAMPLE_RATES,
 )
+from .i18n import tr
 from .qt_compat import Qt, QtWidgets
 
 
@@ -27,33 +31,44 @@ class ChannelConfigDialog(QtWidgets.QDialog):
         self,
         session_mgr: SessionManager,
         current_sample_rate: int = 250,
+        is_streaming_cb: Callable[[], bool] | None = None,
+        pause_stream_cb: Callable[[], None] | None = None,
+        resume_stream_cb: Callable[[], None] | None = None,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("32-Channel ADS1299 Configuration & Impedance")
-        self.resize(980, 680)
+        self.resize(1020, 710)
         self._mgr = session_mgr
         self._sample_rate = current_sample_rate
+        self._is_streaming_cb = is_streaming_cb
+        self._pause_stream_cb = pause_stream_cb
+        self._resume_stream_cb = resume_stream_cb
         self.impedances_ohm: dict[int, int | None] = {}
         self.leadoff_mask: int = 0
 
         self._build_ui()
+        self.retranslate_ui()
         self._populate_table()
 
     def _build_ui(self) -> None:
         root = QtWidgets.QVBoxLayout(self)
 
-        note = QtWidgets.QLabel(
-            "Note: Changing gain, mode, flags, rate, or running impedance requires stream and SD recording to be stopped."
-        )
-        note.setStyleSheet("color: #FBBF24;")
-        root.addWidget(note)
+        self.note_lbl = QtWidgets.QLabel()
+        self.note_lbl.setStyleSheet("color: #FBBF24;")
+        self.note_lbl.setWordWrap(True)
+        root.addWidget(self.note_lbl)
+
+        self.chk_auto_pause = QtWidgets.QCheckBox()
+        self.chk_auto_pause.setChecked(True)
+        self.chk_auto_pause.setVisible(self._pause_stream_cb is not None)
+        root.addWidget(self.chk_auto_pause)
 
         # Global Settings Bar
-        global_box = QtWidgets.QGroupBox("Global ADS1299 Settings")
-        g_layout = QtWidgets.QHBoxLayout(global_box)
+        self.global_box = QtWidgets.QGroupBox()
+        g_layout = QtWidgets.QHBoxLayout(self.global_box)
 
-        g_layout.addWidget(QtWidgets.QLabel("Sample Rate:"))
+        self.lbl_sr = QtWidgets.QLabel()
+        g_layout.addWidget(self.lbl_sr)
         self.rate_combo = QtWidgets.QComboBox()
         for sr in SUPPORTED_SAMPLE_RATES:
             self.rate_combo.addItem(f"{sr} SPS", sr)
@@ -61,155 +76,217 @@ class ChannelConfigDialog(QtWidgets.QDialog):
         if idx >= 0:
             self.rate_combo.setCurrentIndex(idx)
         g_layout.addWidget(self.rate_combo)
-        btn_rate = QtWidgets.QPushButton("Apply Rate")
-        btn_rate.clicked.connect(self._on_apply_rate)
-        g_layout.addWidget(btn_rate)
+        self.btn_rate = QtWidgets.QPushButton()
+        self.btn_rate.clicked.connect(self._on_apply_rate)
+        g_layout.addWidget(self.btn_rate)
 
-        self.chk_bias = QtWidgets.QCheckBox("BIAS Amp (Dev0)")
+        self.chk_bias = QtWidgets.QCheckBox()
         self.chk_bias.setChecked(True)
-        self.chk_bias_ref = QtWidgets.QCheckBox("Int BIAS Ref")
+        self.chk_bias_ref = QtWidgets.QCheckBox()
         self.chk_bias_ref.setChecked(True)
-        btn_bias = QtWidgets.QPushButton("Set BIAS")
-        btn_bias.clicked.connect(self._on_apply_bias)
+        self.btn_bias = QtWidgets.QPushButton()
+        self.btn_bias.clicked.connect(self._on_apply_bias)
         g_layout.addWidget(self.chk_bias)
         g_layout.addWidget(self.chk_bias_ref)
-        g_layout.addWidget(btn_bias)
+        g_layout.addWidget(self.btn_bias)
 
-        self.chk_srb1 = QtWidgets.QCheckBox("SRB1 Closed (All 4x ADS)")
+        self.chk_srb1 = QtWidgets.QCheckBox()
         self.chk_srb1.setChecked(True)
-        btn_srb1 = QtWidgets.QPushButton("Set SRB1")
-        btn_srb1.clicked.connect(self._on_apply_srb1)
+        self.btn_srb1 = QtWidgets.QPushButton()
+        self.btn_srb1.clicked.connect(self._on_apply_srb1)
         g_layout.addWidget(self.chk_srb1)
-        g_layout.addWidget(btn_srb1)
+        g_layout.addWidget(self.btn_srb1)
 
-        self.chk_testsig = QtWidgets.QCheckBox("Test Sig")
-        btn_testsig = QtWidgets.QPushButton("Apply Test Sig")
-        btn_testsig.clicked.connect(self._on_apply_test_signal)
+        self.chk_testsig = QtWidgets.QCheckBox()
+        self.btn_testsig = QtWidgets.QPushButton()
+        self.btn_testsig.clicked.connect(self._on_apply_test_signal)
         g_layout.addWidget(self.chk_testsig)
-        g_layout.addWidget(btn_testsig)
-        root.addWidget(global_box)
+        g_layout.addWidget(self.btn_testsig)
+        root.addWidget(self.global_box)
 
         # 32-Channel Table
         self.table = QtWidgets.QTableWidget(CHANNEL_COUNT, 9)
-        self.table.setHorizontalHeaderLabels([
-            "Sel",
-            "Channel",
-            "Chip",
-            "Gain",
-            "Mode",
-            "SRB2",
-            "BIAS_P",
-            "BIAS_N",
-            "Impedance / LOFF",
-        ])
         self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.setColumnWidth(0, 38)
+        self.table.setColumnWidth(0, 44)
         self.table.setColumnWidth(1, 70)
         self.table.setColumnWidth(2, 65)
         self.table.setColumnWidth(3, 65)
-        self.table.setColumnWidth(4, 155)
+        self.table.setColumnWidth(4, 165)
         self.table.setColumnWidth(5, 55)
         self.table.setColumnWidth(6, 65)
         self.table.setColumnWidth(7, 65)
         root.addWidget(self.table, 1)
 
         # Bulk Channel Action Bar
-        bulk_box = QtWidgets.QGroupBox("Bulk Apply to Selected Channels")
-        b_layout = QtWidgets.QHBoxLayout(bulk_box)
+        self.bulk_box = QtWidgets.QGroupBox()
+        b_outer = QtWidgets.QVBoxLayout(self.bulk_box)
 
-        btn_sel_all = QtWidgets.QPushButton("Select All")
-        btn_sel_all.clicked.connect(lambda: self._select_range(0, 32, True))
-        btn_sel_none = QtWidgets.QPushButton("Clear Sel")
-        btn_sel_none.clicked.connect(lambda: self._select_range(0, 32, False))
-        b_layout.addWidget(btn_sel_all)
-        b_layout.addWidget(btn_sel_none)
+        sel_row = QtWidgets.QHBoxLayout()
+        self.btn_sel_all = QtWidgets.QPushButton()
+        self.btn_sel_all.clicked.connect(lambda: self._select_range(0, 32, True))
+        self.btn_sel_none = QtWidgets.QPushButton()
+        self.btn_sel_none.clicked.connect(lambda: self._select_range(0, 32, False))
+        sel_row.addWidget(self.btn_sel_all)
+        sel_row.addWidget(self.btn_sel_none)
+        for chip_idx in range(4):
+            s = chip_idx * 8
+            btn_chip = QtWidgets.QPushButton(f"ADS{chip_idx} (CH{s+1}-{s+8})")
+            btn_chip.clicked.connect(lambda _=False, a=s, b=s + 8: self._select_only_range(a, b))
+            sel_row.addWidget(btn_chip)
+        sel_row.addStretch(1)
+        b_outer.addLayout(sel_row)
 
-        b_layout.addWidget(QtWidgets.QLabel("Gain:"))
+        b_layout = QtWidgets.QHBoxLayout()
+        self.lbl_gain = QtWidgets.QLabel()
+        b_layout.addWidget(self.lbl_gain)
         self.gain_combo = QtWidgets.QComboBox()
         for code, val in GAIN_CODE_MAP.items():
             self.gain_combo.addItem(f"x{val}", code)
         self.gain_combo.setCurrentIndex(6)
         b_layout.addWidget(self.gain_combo)
-        btn_gain = QtWidgets.QPushButton("Set Gain")
-        btn_gain.clicked.connect(self._on_apply_gain)
-        b_layout.addWidget(btn_gain)
+        self.btn_gain = QtWidgets.QPushButton()
+        self.btn_gain.clicked.connect(self._on_apply_gain)
+        b_layout.addWidget(self.btn_gain)
 
-        b_layout.addWidget(QtWidgets.QLabel("Mode:"))
+        self.lbl_mode = QtWidgets.QLabel()
+        b_layout.addWidget(self.lbl_mode)
         self.mode_combo = QtWidgets.QComboBox()
-        for m_id, m_name in CHANNEL_MODE_NAMES.items():
-            self.mode_combo.addItem(f"{m_id}: {m_name}", m_id)
+        for m_id in CHANNEL_MODE_NAMES:
+            self.mode_combo.addItem("", m_id)
         b_layout.addWidget(self.mode_combo)
-        btn_mode = QtWidgets.QPushButton("Set Mode")
-        btn_mode.clicked.connect(self._on_apply_mode)
-        b_layout.addWidget(btn_mode)
+        self.btn_mode = QtWidgets.QPushButton()
+        self.btn_mode.clicked.connect(self._on_apply_mode)
+        b_layout.addWidget(self.btn_mode)
 
         self.chk_set_srb2 = QtWidgets.QCheckBox("SRB2")
         self.chk_set_bp = QtWidgets.QCheckBox("BIAS_P")
         self.chk_set_bn = QtWidgets.QCheckBox("BIAS_N")
-        btn_flags = QtWidgets.QPushButton("Overwrite Flags")
-        btn_flags.clicked.connect(self._on_apply_flags)
+        self.btn_flags = QtWidgets.QPushButton()
+        self.btn_flags.clicked.connect(self._on_apply_flags)
         b_layout.addWidget(self.chk_set_srb2)
         b_layout.addWidget(self.chk_set_bp)
         b_layout.addWidget(self.chk_set_bn)
-        b_layout.addWidget(btn_flags)
-        root.addWidget(bulk_box)
+        b_layout.addWidget(self.btn_flags)
+        b_outer.addLayout(b_layout)
+        root.addWidget(self.bulk_box)
 
         # Lead-off & Impedance Bar
-        imp_box = QtWidgets.QGroupBox("Impedance & Lead-Off Diagnostics")
-        i_layout = QtWidgets.QHBoxLayout(imp_box)
+        self.imp_box = QtWidgets.QGroupBox()
+        i_layout = QtWidgets.QHBoxLayout(self.imp_box)
 
-        i_layout.addWidget(QtWidgets.QLabel("Current:"))
+        self.lbl_curr = QtWidgets.QLabel()
+        i_layout.addWidget(self.lbl_curr)
         self.curr_combo = QtWidgets.QComboBox()
         for c_id, c_name in LEADOFF_CURRENT_NAMES.items():
             self.curr_combo.addItem(c_name, c_id)
         i_layout.addWidget(self.curr_combo)
 
-        btn_imp = QtWidgets.QPushButton("Measure Impedance (Selected)")
-        btn_imp.setProperty("accent", "primary")
-        btn_imp.clicked.connect(self._on_measure_impedance)
-        i_layout.addWidget(btn_imp)
+        self.btn_imp = QtWidgets.QPushButton()
+        self.btn_imp.setProperty("accent", "primary")
+        self.btn_imp.clicked.connect(self._on_measure_impedance)
+        i_layout.addWidget(self.btn_imp)
 
-        btn_loff_start = QtWidgets.QPushButton("Start Lead-Off")
-        btn_loff_start.clicked.connect(self._on_leadoff_start)
-        btn_loff_read = QtWidgets.QPushButton("Read Lead-Off")
-        btn_loff_read.clicked.connect(self._on_leadoff_read)
-        btn_loff_stop = QtWidgets.QPushButton("Stop Lead-Off")
-        btn_loff_stop.clicked.connect(self._on_leadoff_stop)
-        i_layout.addWidget(btn_loff_start)
-        i_layout.addWidget(btn_loff_read)
-        i_layout.addWidget(btn_loff_stop)
+        self.btn_loff_start = QtWidgets.QPushButton()
+        self.btn_loff_start.clicked.connect(self._on_leadoff_start)
+        self.btn_loff_read = QtWidgets.QPushButton()
+        self.btn_loff_read.clicked.connect(self._on_leadoff_read)
+        self.btn_loff_stop = QtWidgets.QPushButton()
+        self.btn_loff_stop.clicked.connect(self._on_leadoff_stop)
+        i_layout.addWidget(self.btn_loff_start)
+        i_layout.addWidget(self.btn_loff_read)
+        i_layout.addWidget(self.btn_loff_stop)
 
-        btn_refresh = QtWidgets.QPushButton("Refresh Mirror (GET_CHANNEL_CFG)")
-        btn_refresh.clicked.connect(self._on_refresh)
-        i_layout.addWidget(btn_refresh)
-        root.addWidget(imp_box)
+        self.btn_refresh = QtWidgets.QPushButton()
+        self.btn_refresh.clicked.connect(self._on_refresh)
+        i_layout.addWidget(self.btn_refresh)
+        root.addWidget(self.imp_box)
 
-        self.status_label = QtWidgets.QLabel("Ready")
+        self.status_label = QtWidgets.QLabel()
         root.addWidget(self.status_label)
 
+    def retranslate_ui(self) -> None:
+        self.setWindowTitle(tr("chdlg.title"))
+        self.note_lbl.setText(tr("chdlg.note"))
+        self.chk_auto_pause.setText(tr("chdlg.auto_pause"))
+        self.global_box.setTitle(tr("chdlg.global_group"))
+        self.lbl_sr.setText(tr("chdlg.sample_rate"))
+        self.btn_rate.setText(tr("chdlg.apply_rate"))
+        self.chk_bias.setText(tr("chdlg.bias_amp"))
+        self.chk_bias_ref.setText(tr("chdlg.bias_ref"))
+        self.btn_bias.setText(tr("chdlg.set_bias"))
+        self.chk_srb1.setText(tr("chdlg.srb1"))
+        self.btn_srb1.setText(tr("chdlg.set_srb1"))
+        self.chk_testsig.setText(tr("chdlg.test_sig"))
+        self.btn_testsig.setText(tr("chdlg.apply_test_sig"))
+
+        self.table.setHorizontalHeaderLabels([
+            tr("chdlg.col_sel"),
+            tr("chdlg.col_ch"),
+            tr("chdlg.col_chip"),
+            tr("chdlg.col_gain"),
+            tr("chdlg.col_mode"),
+            "SRB2",
+            "BIAS_P",
+            "BIAS_N",
+            tr("chdlg.col_imp"),
+        ])
+
+        self.bulk_box.setTitle(tr("chdlg.bulk_group"))
+        self.btn_sel_all.setText(tr("chdlg.sel_all"))
+        self.btn_sel_none.setText(tr("chdlg.sel_none"))
+        self.lbl_gain.setText(tr("chdlg.gain"))
+        self.btn_gain.setText(tr("chdlg.set_gain"))
+        self.lbl_mode.setText(tr("chdlg.mode"))
+        self.btn_mode.setText(tr("chdlg.set_mode"))
+        self.btn_flags.setText(tr("chdlg.overwrite_flags"))
+
+        for idx in range(self.mode_combo.count()):
+            m_id = int(self.mode_combo.itemData(idx))
+            self.mode_combo.setItemText(idx, f"{m_id}: {tr(f'mode.{m_id}')}")
+
+        self.imp_box.setTitle(tr("chdlg.imp_group"))
+        self.lbl_curr.setText(tr("chdlg.current"))
+        self.btn_imp.setText(tr("chdlg.measure_imp"))
+        self.btn_loff_start.setText(tr("chdlg.loff_start"))
+        self.btn_loff_read.setText(tr("chdlg.loff_read"))
+        self.btn_loff_stop.setText(tr("chdlg.loff_stop"))
+        self.btn_refresh.setText(tr("chdlg.refresh"))
+        if not self.status_label.text():
+            self.status_label.setText(tr("chdlg.ready"))
+
     def _populate_table(self) -> None:
+        # Preserve existing check states when refreshing table values
+        prev_checked = set()
+        if self.table.item(0, 0) is not None:
+            for i in range(CHANNEL_COUNT):
+                it = self.table.item(i, 0)
+                if it is not None and it.checkState() == Qt.CheckState.Checked:
+                    prev_checked.add(i)
+        else:
+            prev_checked.add(0)
+
         cfgs = self._mgr.channel_configs
         for i in range(CHANNEL_COUNT):
             cfg = cfgs[i]
             sel_item = QtWidgets.QTableWidgetItem()
             sel_item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-            sel_item.setCheckState(Qt.CheckState.Checked if i == 0 else Qt.CheckState.Unchecked)
+            sel_item.setCheckState(Qt.CheckState.Checked if i in prev_checked else Qt.CheckState.Unchecked)
             self.table.setItem(i, 0, sel_item)
 
             self.table.setItem(i, 1, QtWidgets.QTableWidgetItem(f"CH{i + 1:02d}"))
             self.table.setItem(i, 2, QtWidgets.QTableWidgetItem(f"ADS{i // 8}"))
             self.table.setItem(i, 3, QtWidgets.QTableWidgetItem(f"x{cfg.gain}"))
-            self.table.setItem(i, 4, QtWidgets.QTableWidgetItem(cfg.mode_name))
-            self.table.setItem(i, 5, QtWidgets.QTableWidgetItem("ON" if cfg.srb2 else "-"))
-            self.table.setItem(i, 6, QtWidgets.QTableWidgetItem("ON" if cfg.bias_p else "-"))
-            self.table.setItem(i, 7, QtWidgets.QTableWidgetItem("ON" if cfg.bias_n else "-"))
+            self.table.setItem(i, 4, QtWidgets.QTableWidgetItem(tr(f"mode.{cfg.mode}")))
+            self.table.setItem(i, 5, QtWidgets.QTableWidgetItem(tr("chdlg.on") if cfg.srb2 else "-"))
+            self.table.setItem(i, 6, QtWidgets.QTableWidgetItem(tr("chdlg.on") if cfg.bias_p else "-"))
+            self.table.setItem(i, 7, QtWidgets.QTableWidgetItem(tr("chdlg.on") if cfg.bias_n else "-"))
 
             imp_txt = "--"
             if self.leadoff_mask & (1 << i):
-                imp_txt = "LEAD-OFF"
+                imp_txt = tr("chdlg.loff")
             elif i in self.impedances_ohm:
                 ohm = self.impedances_ohm[i]
-                imp_txt = "OL (Open Load)" if ohm is None else f"{ohm / 1000.0:.2f} kOhm"
+                imp_txt = tr("chdlg.ol") if ohm is None else f"{ohm / 1000.0:.2f} kOhm"
             self.table.setItem(i, 8, QtWidgets.QTableWidgetItem(imp_txt))
 
     def _select_range(self, start: int, end: int, checked: bool) -> None:
@@ -219,6 +296,14 @@ class ChannelConfigDialog(QtWidgets.QDialog):
             if item is not None:
                 item.setCheckState(state)
 
+    def _select_only_range(self, start: int, end: int) -> None:
+        for i in range(CHANNEL_COUNT):
+            item = self.table.item(i, 0)
+            if item is not None:
+                item.setCheckState(
+                    Qt.CheckState.Checked if start <= i < end else Qt.CheckState.Unchecked
+                )
+
     def _selected_mask(self) -> int:
         mask = 0
         for i in range(CHANNEL_COUNT):
@@ -227,13 +312,28 @@ class ChannelConfigDialog(QtWidgets.QDialog):
                 mask |= 1 << i
         return mask
 
-    def _run_cmd(self, label: str, fn) -> None:
+    def _run_cmd(self, label: str, fn, requires_idle: bool = True) -> None:
+        was_streaming = bool(
+            requires_idle
+            and self.chk_auto_pause.isChecked()
+            and self._is_streaming_cb is not None
+            and self._is_streaming_cb()
+            and self._pause_stream_cb is not None
+        )
         try:
+            if was_streaming and self._pause_stream_cb is not None:
+                self._pause_stream_cb()
             fn()
-            self.status_label.setText(f"OK: {label}")
+            self.status_label.setText(tr("chdlg.ok_prefix", label=label))
             self._populate_table()
         except (CommandError, ValueError, ConnectionError) as exc:
-            self.status_label.setText(f"ERROR ({label}): {exc}")
+            self.status_label.setText(tr("chdlg.err_prefix", label=label, exc=exc))
+        finally:
+            if was_streaming and self._resume_stream_cb is not None:
+                try:
+                    self._resume_stream_cb()
+                except Exception as exc:
+                    self.status_label.setText(tr("chdlg.err_prefix", label="RESUME", exc=exc))
 
     def _on_apply_rate(self) -> None:
         sr = int(self.rate_combo.currentData())
@@ -254,7 +354,7 @@ class ChannelConfigDialog(QtWidgets.QDialog):
     def _on_apply_gain(self) -> None:
         mask = self._selected_mask()
         if mask == 0:
-            self.status_label.setText("Select at least one channel first.")
+            self.status_label.setText(tr("chdlg.err_select_one"))
             return
         code = int(self.gain_combo.currentData())
         self._run_cmd("SET_GAIN", lambda: self._mgr.set_gain(mask, code))
@@ -262,7 +362,7 @@ class ChannelConfigDialog(QtWidgets.QDialog):
     def _on_apply_mode(self) -> None:
         mask = self._selected_mask()
         if mask == 0:
-            self.status_label.setText("Select at least one channel first.")
+            self.status_label.setText(tr("chdlg.err_select_one"))
             return
         mode = int(self.mode_combo.currentData())
         self._run_cmd("SET_CHANNEL_MODE", lambda: self._mgr.set_channel_mode(mask, mode))
@@ -270,7 +370,7 @@ class ChannelConfigDialog(QtWidgets.QDialog):
     def _on_apply_flags(self) -> None:
         mask = self._selected_mask()
         if mask == 0:
-            self.status_label.setText("Select at least one channel first.")
+            self.status_label.setText(tr("chdlg.err_select_one"))
             return
         flg = (
             (1 if self.chk_set_srb2.isChecked() else 0)
@@ -282,7 +382,7 @@ class ChannelConfigDialog(QtWidgets.QDialog):
     def _on_measure_impedance(self) -> None:
         mask = self._selected_mask()
         if mask == 0:
-            self.status_label.setText("Select channels to measure impedance.")
+            self.status_label.setText(tr("chdlg.err_select_imp"))
             return
         curr = int(self.curr_combo.currentData())
 
@@ -296,7 +396,7 @@ class ChannelConfigDialog(QtWidgets.QDialog):
     def _on_leadoff_start(self) -> None:
         mask = self._selected_mask()
         if mask == 0:
-            self.status_label.setText("Select channels for lead-off detection.")
+            self.status_label.setText(tr("chdlg.err_select_loff"))
             return
         curr = int(self.curr_combo.currentData())
         self._run_cmd("LEADOFF_START", lambda: self._mgr.leadoff_start(mask, curr, freq_code=2))
@@ -315,4 +415,4 @@ class ChannelConfigDialog(QtWidgets.QDialog):
         self._run_cmd("LEADOFF_STOP", _stop)
 
     def _on_refresh(self) -> None:
-        self._run_cmd("GET_CHANNEL_CFG", self._mgr.refresh_channel_configs)
+        self._run_cmd("GET_CHANNEL_CFG", self._mgr.refresh_channel_configs, requires_idle=False)

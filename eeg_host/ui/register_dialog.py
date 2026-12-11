@@ -1,7 +1,7 @@
 """
 Low-Level ADS1299 Register Debugger & ESP32-C3 Wi-Fi AP HTTP Management Dialog.
 
-Supports:
+Supports bilingual EN/ZH UI and:
   - DEBUG_UNLOCK (0x04F0, magic 0x4F5A31A5, 30s TTL countdown)
   - REG_READ (0x0401) across ADS1299 dev 0..3, registers 0x00..0x17
   - REG_WRITE (0x0402) with bitmask & read-only register protection
@@ -14,6 +14,7 @@ import time
 from ..core.session_mgr import CommandError, SessionManager
 from ..protocol.constants import ADS1299_REGISTERS
 from ..transport.esp_http import EspHttpClient
+from .i18n import tr
 from .qt_compat import QtCore, QtWidgets
 
 
@@ -27,24 +28,23 @@ class RegisterDebugDialog(QtWidgets.QDialog):
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Hardware Register Debugger & ESP32-C3 Wi-Fi Manager")
-        self.resize(840, 600)
+        self.resize(860, 620)
         self._mgr = session_mgr
         self._unlock_expires_at: float = 0.0
 
-        tabs = QtWidgets.QTabWidget(self)
+        self.tabs = QtWidgets.QTabWidget(self)
         root = QtWidgets.QVBoxLayout(self)
-        root.addWidget(tabs)
+        root.addWidget(self.tabs)
 
-        # Tab 1: ADS1299 Registers
         reg_tab = QtWidgets.QWidget()
-        tabs.addTab(reg_tab, "ADS1299 Registers")
+        self.tabs.addTab(reg_tab, "")
         self._build_reg_tab(reg_tab)
 
-        # Tab 2: ESP32-C3 HTTP Management
         esp_tab = QtWidgets.QWidget()
-        tabs.addTab(esp_tab, "ESP32-C3 Wi-Fi AP (HTTP)")
+        self.tabs.addTab(esp_tab, "")
         self._build_esp_tab(esp_tab, esp_base_url)
+
+        self.retranslate_ui()
 
         self._timer = QtCore.QTimer(self)
         self._timer.timeout.connect(self._update_unlock_timer)
@@ -54,32 +54,32 @@ class RegisterDebugDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(parent)
 
         top = QtWidgets.QHBoxLayout()
-        top.addWidget(QtWidgets.QLabel("ADS Chip:"))
+        self.lbl_chip = QtWidgets.QLabel()
+        top.addWidget(self.lbl_chip)
         self.dev_combo = QtWidgets.QComboBox()
         for d in range(4):
-            self.dev_combo.addItem(f"Device {d} (CH{d*8+1}..CH{d*8+8})", d)
+            self.dev_combo.addItem("", d)
         top.addWidget(self.dev_combo)
 
-        btn_read_all = QtWidgets.QPushButton("Read All 24 Registers")
-        btn_read_all.clicked.connect(self._on_read_all)
-        top.addWidget(btn_read_all)
+        self.btn_read_all = QtWidgets.QPushButton()
+        self.btn_read_all.clicked.connect(self._on_read_all)
+        top.addWidget(self.btn_read_all)
 
-        btn_unlock = QtWidgets.QPushButton("DEBUG_UNLOCK (30s)")
-        btn_unlock.setProperty("accent", "primary")
-        btn_unlock.clicked.connect(self._on_debug_unlock)
-        top.addWidget(btn_unlock)
+        self.btn_unlock = QtWidgets.QPushButton()
+        self.btn_unlock.setProperty("accent", "primary")
+        self.btn_unlock.clicked.connect(self._on_debug_unlock)
+        top.addWidget(self.btn_unlock)
 
-        self.unlock_lbl = QtWidgets.QLabel("Locked")
+        self.unlock_lbl = QtWidgets.QLabel()
         top.addWidget(self.unlock_lbl)
 
-        btn_reinit = QtWidgets.QPushButton("ADS_REINIT (5s)")
-        btn_reinit.setProperty("accent", "danger")
-        btn_reinit.clicked.connect(self._on_ads_reinit)
-        top.addWidget(btn_reinit)
+        self.btn_reinit = QtWidgets.QPushButton()
+        self.btn_reinit.setProperty("accent", "danger")
+        self.btn_reinit.clicked.connect(self._on_ads_reinit)
+        top.addWidget(self.btn_reinit)
         layout.addLayout(top)
 
         self.reg_table = QtWidgets.QTableWidget(len(ADS1299_REGISTERS), 4)
-        self.reg_table.setHorizontalHeaderLabels(["Addr", "Register", "Access", "Value (Hex)"])
         self.reg_table.horizontalHeader().setStretchLastSection(True)
         for idx, (addr, name, ro) in enumerate(ADS1299_REGISTERS):
             self.reg_table.setItem(idx, 0, QtWidgets.QTableWidgetItem(f"0x{addr:02X}"))
@@ -88,81 +88,124 @@ class RegisterDebugDialog(QtWidgets.QDialog):
             self.reg_table.setItem(idx, 3, QtWidgets.QTableWidgetItem("--"))
         layout.addWidget(self.reg_table, 1)
 
-        wr_box = QtWidgets.QGroupBox("Masked Register Write (REG_WRITE 0x0402)")
-        wr_lay = QtWidgets.QHBoxLayout(wr_box)
-        wr_lay.addWidget(QtWidgets.QLabel("Reg:"))
+        self.wr_box = QtWidgets.QGroupBox()
+        wr_lay = QtWidgets.QHBoxLayout(self.wr_box)
+        self.lbl_wr_reg = QtWidgets.QLabel()
+        wr_lay.addWidget(self.lbl_wr_reg)
         self.wr_reg_combo = QtWidgets.QComboBox()
         for addr, name, ro in ADS1299_REGISTERS:
             if not ro:
                 self.wr_reg_combo.addItem(f"0x{addr:02X} ({name})", addr)
         wr_lay.addWidget(self.wr_reg_combo)
 
-        wr_lay.addWidget(QtWidgets.QLabel("Value (hex):"))
+        self.lbl_wr_val = QtWidgets.QLabel()
+        wr_lay.addWidget(self.lbl_wr_val)
         self.wr_val_edit = QtWidgets.QLineEdit("0x60")
         self.wr_val_edit.setFixedWidth(70)
         wr_lay.addWidget(self.wr_val_edit)
 
-        wr_lay.addWidget(QtWidgets.QLabel("Mask (hex):"))
+        self.lbl_wr_mask = QtWidgets.QLabel()
+        wr_lay.addWidget(self.lbl_wr_mask)
         self.wr_mask_edit = QtWidgets.QLineEdit("0xFF")
         self.wr_mask_edit.setFixedWidth(70)
         wr_lay.addWidget(self.wr_mask_edit)
 
-        btn_write = QtWidgets.QPushButton("Write Register")
-        btn_write.clicked.connect(self._on_reg_write)
-        wr_lay.addWidget(btn_write)
-        layout.addWidget(wr_box)
+        self.btn_write = QtWidgets.QPushButton()
+        self.btn_write.clicked.connect(self._on_reg_write)
+        wr_lay.addWidget(self.btn_write)
+        layout.addWidget(self.wr_box)
 
-        self.reg_status = QtWidgets.QLabel("Ready")
+        self.reg_status = QtWidgets.QLabel()
         layout.addWidget(self.reg_status)
 
     def _build_esp_tab(self, parent: QtWidgets.QWidget, base_url: str) -> None:
         layout = QtWidgets.QVBoxLayout(parent)
         top = QtWidgets.QHBoxLayout()
-        top.addWidget(QtWidgets.QLabel("ESP URL:"))
+        self.lbl_esp_url = QtWidgets.QLabel()
+        top.addWidget(self.lbl_esp_url)
         self.esp_url_edit = QtWidgets.QLineEdit(base_url)
         top.addWidget(self.esp_url_edit)
-        btn_status = QtWidgets.QPushButton("Query /api/status")
-        btn_status.setProperty("accent", "primary")
-        btn_status.clicked.connect(self._on_esp_status)
-        top.addWidget(btn_status)
+        self.btn_esp_status = QtWidgets.QPushButton()
+        self.btn_esp_status.setProperty("accent", "primary")
+        self.btn_esp_status.clicked.connect(self._on_esp_status)
+        top.addWidget(self.btn_esp_status)
         layout.addLayout(top)
 
         self.esp_info_box = QtWidgets.QPlainTextEdit()
         self.esp_info_box.setReadOnly(True)
         layout.addWidget(self.esp_info_box, 1)
 
-        cfg_box = QtWidgets.QGroupBox("AP NVS Configuration (POST /save — reboots ESP32)")
-        form = QtWidgets.QFormLayout(cfg_box)
+        self.cfg_box = QtWidgets.QGroupBox()
+        form = QtWidgets.QFormLayout(self.cfg_box)
         self.ssid_edit = QtWidgets.QLineEdit("EEG32CH")
         self.port_spin = QtWidgets.QSpinBox()
         self.port_spin.setRange(1, 65535)
         self.port_spin.setValue(3333)
         self.pass_edit = QtWidgets.QLineEdit()
-        self.pass_edit.setPlaceholderText("Leave blank to keep existing password (8..63 chars)")
-        self.chk_clear_pass = QtWidgets.QCheckBox("Clear Password (open AP)")
-        form.addRow("SSID (1..32B):", self.ssid_edit)
-        form.addRow("TCP Port (!=80):", self.port_spin)
-        form.addRow("Password:", self.pass_edit)
+        self.chk_clear_pass = QtWidgets.QCheckBox()
+
+        self.lbl_ssid = QtWidgets.QLabel()
+        self.lbl_tcp_port = QtWidgets.QLabel()
+        self.lbl_password = QtWidgets.QLabel()
+        form.addRow(self.lbl_ssid, self.ssid_edit)
+        form.addRow(self.lbl_tcp_port, self.port_spin)
+        form.addRow(self.lbl_password, self.pass_edit)
         form.addRow("", self.chk_clear_pass)
 
         btn_row = QtWidgets.QHBoxLayout()
-        btn_save = QtWidgets.QPushButton("Save & Reboot ESP")
-        btn_save.clicked.connect(self._on_esp_save)
-        btn_reset = QtWidgets.QPushButton("Factory Reset AP")
-        btn_reset.setProperty("accent", "danger")
-        btn_reset.clicked.connect(self._on_esp_reset)
-        btn_row.addWidget(btn_save)
-        btn_row.addWidget(btn_reset)
+        self.btn_save = QtWidgets.QPushButton()
+        self.btn_save.clicked.connect(self._on_esp_save)
+        self.btn_reset = QtWidgets.QPushButton()
+        self.btn_reset.setProperty("accent", "danger")
+        self.btn_reset.clicked.connect(self._on_esp_reset)
+        btn_row.addWidget(self.btn_save)
+        btn_row.addWidget(self.btn_reset)
         form.addRow(btn_row)
-        layout.addWidget(cfg_box)
+        layout.addWidget(self.cfg_box)
+
+    def retranslate_ui(self) -> None:
+        self.setWindowTitle(tr("regdlg.title"))
+        self.tabs.setTabText(0, tr("regdlg.tab_ads"))
+        self.tabs.setTabText(1, tr("regdlg.tab_esp"))
+        self.lbl_chip.setText(tr("regdlg.chip"))
+        for d in range(self.dev_combo.count()):
+            self.dev_combo.setItemText(d, tr("regdlg.chip_fmt", d=d, s=d * 8 + 1, e=d * 8 + 8))
+        self.btn_read_all.setText(tr("regdlg.read_all"))
+        self.btn_unlock.setText(tr("regdlg.unlock"))
+        self.btn_reinit.setText(tr("regdlg.reinit"))
+        self.reg_table.setHorizontalHeaderLabels([
+            tr("regdlg.col_addr"),
+            tr("regdlg.col_reg"),
+            tr("regdlg.col_access"),
+            tr("regdlg.col_val"),
+        ])
+        self.wr_box.setTitle(tr("regdlg.wr_group"))
+        self.lbl_wr_reg.setText(tr("regdlg.reg"))
+        self.lbl_wr_val.setText(tr("regdlg.val_hex"))
+        self.lbl_wr_mask.setText(tr("regdlg.mask_hex"))
+        self.btn_write.setText(tr("regdlg.write_btn"))
+        if not self.reg_status.text():
+            self.reg_status.setText(tr("chdlg.ready"))
+
+        self.lbl_esp_url.setText(tr("regdlg.esp_url"))
+        self.btn_esp_status.setText(tr("regdlg.query_status"))
+        self.cfg_box.setTitle(tr("regdlg.ap_group"))
+        self.lbl_ssid.setText(tr("regdlg.ssid"))
+        self.lbl_tcp_port.setText(tr("regdlg.tcp_port"))
+        self.lbl_password.setText(tr("regdlg.password"))
+        self.pass_edit.setPlaceholderText(tr("regdlg.pass_ph"))
+        self.chk_clear_pass.setText(tr("regdlg.clear_pass"))
+        self.btn_save.setText(tr("regdlg.save_reboot"))
+        self.btn_reset.setText(tr("regdlg.reset_ap"))
+        self._update_unlock_timer()
 
     def _update_unlock_timer(self) -> None:
         rem = self._unlock_expires_at - time.monotonic()
         if rem > 0:
-            self.unlock_lbl.setText(f"Unlocked ({rem:.0f}s)")
+            self.unlock_lbl.setText(tr("regdlg.unlocked", sec=rem))
             self.unlock_lbl.setStyleSheet("color: #34D399; font-weight: 600;")
         else:
-            self.unlock_lbl.setText("Locked")
+            self.unlock_lbl.setText(tr("regdlg.locked"))
             self.unlock_lbl.setStyleSheet("color: #94A3B8;")
 
     def _on_debug_unlock(self) -> None:
@@ -172,7 +215,7 @@ class RegisterDebugDialog(QtWidgets.QDialog):
             self._mgr.debug_unlock()
             self._unlock_expires_at = time.monotonic() + 30.0
             self._update_unlock_timer()
-            self.reg_status.setText("DEBUG_UNLOCK OK (valid 30s).")
+            self.reg_status.setText("DEBUG_UNLOCK OK (30s).")
         except (CommandError, ConnectionError) as exc:
             self.reg_status.setText(f"DEBUG_UNLOCK error: {exc}")
 
@@ -186,7 +229,7 @@ class RegisterDebugDialog(QtWidgets.QDialog):
                 vals.extend(self._mgr.reg_read(dev, offset, 8))
             for idx, b in enumerate(vals[: len(ADS1299_REGISTERS)]):
                 self.reg_table.setItem(idx, 3, QtWidgets.QTableWidgetItem(f"0x{b:02X} ({b:08b})"))
-            self.reg_status.setText(f"Read 24 registers from ADS device {dev}.")
+            self.reg_status.setText(f"REG_READ OK (ADS{dev}, 24 regs).")
         except (CommandError, ConnectionError) as exc:
             self.reg_status.setText(f"REG_READ error: {exc}")
 
@@ -199,7 +242,7 @@ class RegisterDebugDialog(QtWidgets.QDialog):
             val = int(self.wr_val_edit.text(), 16)
             mask = int(self.wr_mask_edit.text(), 16)
             self._mgr.reg_write(dev, reg, val, mask)
-            self.reg_status.setText(f"Wrote dev {dev} reg {reg:#04x} val={val:#04x} mask={mask:#04x}.")
+            self.reg_status.setText(f"REG_WRITE OK: ADS{dev} reg {reg:#04x} val={val:#04x} mask={mask:#04x}.")
             self._on_read_all()
         except (ValueError, CommandError, ConnectionError) as exc:
             self.reg_status.setText(f"REG_WRITE error: {exc}")
@@ -209,7 +252,7 @@ class RegisterDebugDialog(QtWidgets.QDialog):
             return
         try:
             self._mgr.ads_reinit()
-            self.reg_status.setText("ADS_REINIT complete (250 SPS, Gain 24 restored).")
+            self.reg_status.setText("ADS_REINIT OK (250 SPS, Gain 24).")
         except (CommandError, ConnectionError) as exc:
             self.reg_status.setText(f"ADS_REINIT error: {exc}")
 

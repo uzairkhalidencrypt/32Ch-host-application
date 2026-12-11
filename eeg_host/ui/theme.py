@@ -12,7 +12,7 @@ APP_STYLESHEET = """
 QMainWindow, QDialog, QWidget {
     background-color: #0B1016;
     color: #E2E8F0;
-    font-family: "Inter", "Segoe UI", "Helvetica Neue", sans-serif;
+    font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
     font-size: 12px;
 }
 QGroupBox {

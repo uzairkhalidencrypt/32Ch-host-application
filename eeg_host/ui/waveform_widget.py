@@ -9,6 +9,7 @@ gap discontinuity markers.
 import numpy as np
 
 from ..protocol.constants import CHANNEL_COUNT
+from .i18n import tr
 from .qt_compat import Qt, QtCore, QtGui, QtWidgets, Signal
 from .theme import CHIP_TRACE_COLORS
 
@@ -216,9 +217,12 @@ class WaveformWidget(QtWidgets.QWidget):
 
         # Bottom time axis & scale footer
         painter.setPen(QtGui.QColor("#94A3B8"))
-        footer = (
-            f"Timebase: {self._window_sec:.1f}s  |  Scale: ±{self._scale_uv:.0f} uV/lane  |  "
-            f"Rate: {self._sample_rate} SPS  |  Selected: CH{self._selected_channel + 1}"
+        footer = tr(
+            "wave.footer",
+            win=self._window_sec,
+            scale=self._scale_uv,
+            rate=self._sample_rate,
+            ch=self._selected_channel + 1,
         )
         painter.drawText(
             QtCore.QRectF(left_margin, plot_h + 2, plot_w, bottom_margin - 2),

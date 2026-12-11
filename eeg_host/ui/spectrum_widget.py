@@ -3,6 +3,7 @@
 import numpy as np
 
 from ..dsp.spectral import BAND_DEFINITIONS, SpectralResult
+from .i18n import tr
 from .qt_compat import Qt, QtCore, QtGui, QtWidgets
 
 
@@ -34,7 +35,7 @@ class SpectrumWidget(QtWidgets.QWidget):
         painter.fillRect(rect, QtGui.QColor("#090D13"))
 
         painter.setPen(QtGui.QColor("#E2E8F0"))
-        title_font = QtGui.QFont("Inter", 10, QtGui.QFont.Weight.Bold)
+        title_font = QtGui.QFont("Microsoft YaHei UI", 10, QtGui.QFont.Weight.Bold)
         painter.setFont(title_font)
 
         res = self._result
@@ -42,15 +43,15 @@ class SpectrumWidget(QtWidgets.QWidget):
             painter.drawText(
                 rect,
                 Qt.AlignmentFlag.AlignCenter,
-                f"CH{self._channel_idx + 1}: Accumulating contiguous samples for PSD...",
+                tr("spec.accumulating", ch=self._channel_idx + 1),
             )
             return
 
-        gap_note = "  [TRUNCATED AT PACKET GAP]" if res.gap_truncated else ""
+        gap_note = tr("spec.gap_tag") if res.gap_truncated else ""
         painter.drawText(
             QtCore.QRectF(16, 8, rect.width() - 32, 24),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            f"CH{self._channel_idx + 1} Power Spectral Density (N={res.samples_used}){gap_note}",
+            tr("spec.title", ch=self._channel_idx + 1, n=res.samples_used, gap=gap_note),
         )
 
         # Top 62%: Log PSD curve
@@ -117,7 +118,7 @@ class SpectrumWidget(QtWidgets.QWidget):
             painter.drawText(
                 QtCore.QRectF(bx - 4, bar_top + bar_area_h - 18, bw + 8, 18),
                 Qt.AlignmentFlag.AlignCenter,
-                f"{b_name} ({pct:.0f}%)",
+                f"{tr(f'band.{b_name}')} ({pct:.0f}%)",
             )
             painter.setPen(QtGui.QColor("#94A3B8"))
             painter.drawText(
