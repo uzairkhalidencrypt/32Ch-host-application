@@ -15,13 +15,18 @@ class SpectrumWidget(QtWidgets.QWidget):
         self.setMinimumSize(480, 340)
         self._channel_idx: int = 0
         self._result: SpectralResult | None = None
+        self._theme: str = "paper"
         self._band_colors = {
-            "Delta": "#818CF8",
-            "Theta": "#38BDF8",
-            "Alpha": "#34D399",
-            "Beta": "#FBBF24",
-            "Gamma": "#F472B6",
+            "Delta": "#6366F1",
+            "Theta": "#0284C7",
+            "Alpha": "#059669",
+            "Beta": "#D97706",
+            "Gamma": "#DB2777",
         }
+
+    def set_theme(self, theme_name: str) -> None:
+        self._theme = "paper" if theme_name == "paper" else "dark"
+        self.update()
 
     def update_spectrum(self, channel_idx: int, result: SpectralResult) -> None:
         self._channel_idx = channel_idx
@@ -29,12 +34,20 @@ class SpectrumWidget(QtWidgets.QWidget):
         self.update()
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        is_paper = self._theme == "paper"
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
         rect = self.rect()
-        painter.fillRect(rect, QtGui.QColor("#090D13"))
 
-        painter.setPen(QtGui.QColor("#E2E8F0"))
+        bg = QtGui.QColor("#FCFBF8") if is_paper else QtGui.QColor("#090D13")
+        fg = QtGui.QColor("#1E293B") if is_paper else QtGui.QColor("#E2E8F0")
+        muted = QtGui.QColor("#64748B") if is_paper else QtGui.QColor("#94A3B8")
+        border = QtGui.QColor("#CBD5E1") if is_paper else QtGui.QColor("#1E293B")
+        grid = QtGui.QColor("#E2E8F0") if is_paper else QtGui.QColor("#1A2433")
+        curve_color = QtGui.QColor("#0284C7") if is_paper else QtGui.QColor("#38BDF8")
+
+        painter.fillRect(rect, bg)
+        painter.setPen(fg)
         title_font = QtGui.QFont("Microsoft YaHei UI", 10, QtGui.QFont.Weight.Bold)
         painter.setFont(title_font)
 
@@ -60,7 +73,7 @@ class SpectrumWidget(QtWidgets.QWidget):
         psd_w = max(40, rect.width() - pad_l - pad_r)
         psd_rect = QtCore.QRectF(pad_l, pad_t, psd_w, max(60, psd_h))
 
-        painter.setPen(QtGui.QPen(QtGui.QColor("#1E293B"), 1))
+        painter.setPen(QtGui.QPen(border, 1))
         painter.drawRect(psd_rect)
 
         freqs = np.asarray(res.freqs_hz, dtype=np.float64)
@@ -68,23 +81,22 @@ class SpectrumWidget(QtWidgets.QWidget):
         f_max = max(10.0, float(freqs[-1]))
         y_min, y_max = -30.0, 50.0
 
-        # Grid lines
         small_font = QtGui.QFont("JetBrains Mono", 8)
         painter.setFont(small_font)
         for f_tick in (0, 10, 20, 30, 40, 50, 60):
             if f_tick > f_max:
                 continue
             gx = pad_l + (f_tick / f_max) * psd_w
-            painter.setPen(QtGui.QPen(QtGui.QColor("#1A2433"), 1, Qt.PenStyle.DotLine))
+            painter.setPen(QtGui.QPen(grid, 1, Qt.PenStyle.DotLine))
             painter.drawLine(int(gx), int(psd_rect.top()), int(gx), int(psd_rect.bottom()))
-            painter.setPen(QtGui.QColor("#94A3B8"))
+            painter.setPen(muted)
             painter.drawText(int(gx) - 10, int(psd_rect.bottom()) + 14, f"{f_tick}Hz")
 
         for db_tick in (-20, 0, 20, 40):
             gy = psd_rect.bottom() - ((db_tick - y_min) / (y_max - y_min)) * psd_rect.height()
-            painter.setPen(QtGui.QPen(QtGui.QColor("#1A2433"), 1, Qt.PenStyle.DotLine))
+            painter.setPen(QtGui.QPen(grid, 1, Qt.PenStyle.DotLine))
             painter.drawLine(int(psd_rect.left()), int(gy), int(psd_rect.right()), int(gy))
-            painter.setPen(QtGui.QColor("#94A3B8"))
+            painter.setPen(muted)
             painter.drawText(8, int(gy) + 4, f"{db_tick:+d}dB")
 
         poly = QtGui.QPolygonF()
@@ -94,7 +106,7 @@ class SpectrumWidget(QtWidgets.QWidget):
             py = psd_rect.bottom() - ((clamped - y_min) / (y_max - y_min)) * psd_rect.height()
             poly.append(QtCore.QPointF(px, py))
 
-        painter.setPen(QtGui.QPen(QtGui.QColor("#38BDF8"), 2.0))
+        painter.setPen(QtGui.QPen(curve_color, 2.0))
         painter.drawPolyline(poly)
 
         # Bottom section: EEG Band Power bars
@@ -112,15 +124,15 @@ class SpectrumWidget(QtWidgets.QWidget):
 
             painter.fillRect(
                 QtCore.QRectF(bx, by, bw, bh),
-                QtGui.QColor(self._band_colors.get(b_name, "#38BDF8")),
+                QtGui.QColor(self._band_colors.get(b_name, "#0284C7")),
             )
-            painter.setPen(QtGui.QColor("#CBD5E1"))
+            painter.setPen(fg)
             painter.drawText(
                 QtCore.QRectF(bx - 4, bar_top + bar_area_h - 18, bw + 8, 18),
                 Qt.AlignmentFlag.AlignCenter,
                 f"{tr(f'band.{b_name}')} ({pct:.0f}%)",
             )
-            painter.setPen(QtGui.QColor("#94A3B8"))
+            painter.setPen(muted)
             painter.drawText(
                 QtCore.QRectF(bx - 4, max(bar_top - 14, by - 16), bw + 8, 16),
                 Qt.AlignmentFlag.AlignCenter,

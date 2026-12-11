@@ -1,4 +1,4 @@
-"""Clinical dark-mode QSS stylesheet and ADS1299 chip color palette."""
+"""Clinical Paper & Dark Lab QSS stylesheets and ADS1299 chip color palette."""
 
 # Distinct high-contrast colors grouped by ADS1299 chip (8 channels per chip)
 CHIP_TRACE_COLORS: tuple[str, ...] = (
@@ -8,7 +8,7 @@ CHIP_TRACE_COLORS: tuple[str, ...] = (
     "#C084FC",  # Device 3 (CH25..CH32): Violet
 )
 
-APP_STYLESHEET = """
+DARK_STYLESHEET = """
 QMainWindow, QDialog, QWidget {
     background-color: #0B1016;
     color: #E2E8F0;
@@ -123,3 +123,129 @@ QStatusBar {
     color: #94A3B8;
 }
 """
+
+PAPER_STYLESHEET = """
+QMainWindow, QDialog, QWidget {
+    background-color: #F3F5F8;
+    color: #1E293B;
+    font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    font-size: 12px;
+}
+QGroupBox {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    margin-top: 10px;
+    padding-top: 10px;
+    font-weight: 600;
+    color: #334155;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 4px;
+}
+QPushButton {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 4px;
+    padding: 5px 11px;
+    color: #1E293B;
+    font-weight: 500;
+}
+QPushButton:hover {
+    background-color: #F1F5F9;
+    border-color: #0284C7;
+}
+QPushButton:pressed {
+    background-color: #E2E8F0;
+}
+QPushButton:disabled {
+    color: #94A3B8;
+    border-color: #E2E8F0;
+    background-color: #F8FAFC;
+}
+QPushButton[accent="primary"] {
+    background-color: #0284C7;
+    border-color: #0369A1;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+QPushButton[accent="primary"]:hover {
+    background-color: #0369A1;
+}
+QPushButton[accent="danger"] {
+    background-color: #DC2626;
+    border-color: #B91C1C;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+QPushButton[accent="success"] {
+    background-color: #059669;
+    border-color: #047857;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 4px;
+    padding: 4px 7px;
+    color: #0F172A;
+}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
+    border-color: #0284C7;
+}
+QTabWidget::pane {
+    border: 1px solid #CBD5E1;
+    border-radius: 4px;
+    background-color: #FFFFFF;
+}
+QTabBar::tab {
+    background-color: #E2E8F0;
+    border: 1px solid #CBD5E1;
+    padding: 6px 14px;
+    margin-right: 2px;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    color: #475569;
+}
+QTabBar::tab:selected {
+    background-color: #FFFFFF;
+    color: #0284C7;
+    border-bottom-color: #FFFFFF;
+    font-weight: 600;
+}
+QTableWidget {
+    background-color: #FFFFFF;
+    gridline-color: #E2E8F0;
+    border: 1px solid #CBD5E1;
+    color: #0F172A;
+}
+QHeaderView::section {
+    background-color: #F1F5F9;
+    color: #334155;
+    border: 1px solid #CBD5E1;
+    padding: 4px;
+    font-weight: 600;
+}
+QPlainTextEdit {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    font-family: "JetBrains Mono", "Consolas", "DejaVu Sans Mono", monospace;
+    font-size: 11px;
+    color: #1E293B;
+}
+QStatusBar {
+    background-color: #E2E8F0;
+    border-top: 1px solid #CBD5E1;
+    color: #334155;
+}
+"""
+
+APP_STYLESHEET = DARK_STYLESHEET
+
+
+def get_stylesheet(theme_name: str) -> str:
+    """Return stylesheet for 'paper' (Clinical EEG Paper) or 'dark' (Dark Lab)."""
+    return PAPER_STYLESHEET if theme_name == "paper" else DARK_STYLESHEET

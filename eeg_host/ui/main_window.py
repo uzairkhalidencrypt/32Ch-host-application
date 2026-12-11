@@ -36,7 +36,7 @@ from .i18n import SUPPORTED_LANGUAGES, i18n, tr
 from .qt_compat import Qt, QtCore, QtWidgets, Signal
 from .register_dialog import RegisterDebugDialog
 from .spectrum_widget import SpectrumWidget
-from .theme import APP_STYLESHEET
+from .theme import get_stylesheet
 from .waveform_widget import WaveformWidget
 
 
@@ -52,13 +52,15 @@ class MainWindow(QtWidgets.QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.resize(1460, 880)
-        self.setStyleSheet(APP_STYLESHEET)
 
-        # Load persisted UI language preference (defaults to English, switchable live to 简体中文)
+        # Load persisted UI language & theme preferences
         self._settings = QtCore.QSettings("BiomedicalAcquisition", "EEG32Host")
         saved_lang = str(self._settings.value("ui/language", "en"))
         if saved_lang in ("en", "zh"):
             i18n.set_language(saved_lang)
+        saved_theme = str(self._settings.value("ui/theme", "paper"))
+        self._theme_name = saved_theme if saved_theme in ("paper", "dark") else "paper"
+        self.setStyleSheet(get_stylesheet(self._theme_name))
 
         # Core pipeline components
         self.ring_buffer = SampleRingBuffer(capacity=60_000)
@@ -176,15 +178,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lang_combo.currentIndexChanged.connect(self._on_language_changed)
         conn_bar.addWidget(self.lang_combo)
 
+        self.btn_toggle_sidebar = QtWidgets.QPushButton()
+        self.btn_toggle_sidebar.setCheckable(True)
+        self.btn_toggle_sidebar.toggled.connect(self._on_toggle_sidebar)
+        conn_bar.addWidget(self.btn_toggle_sidebar)
+
         outer.addLayout(conn_bar)
 
         # 2. Main Split Workspace (Left DSP/Hardware Panel + Center Visualization Tabs)
         splitter = QtWidgets.QSplitter(Qt.Orientation.Horizontal)
         outer.addWidget(splitter, 1)
 
-        sidebar = QtWidgets.QWidget()
-        sidebar.setFixedWidth(295)
-        sb_layout = QtWidgets.QVBoxLayout(sidebar)
+        self.sidebar = QtWidgets.QWidget()
+        self.sidebar.setFixedWidth(295)
+        sb_layout = QtWidgets.QVBoxLayout(self.sidebar)
         sb_layout.setContentsMargins(0, 0, 4, 0)
 
         # DSP Controls
@@ -221,9 +228,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.lbl_scale = QtWidgets.QLabel()
         self.scale_combo = QtWidgets.QComboBox()
-        for uv in (25, 50, 100, 200, 500, 1000):
+        for uv in (20, 35, 50, 75, 100, 150, 200, 500):
             self.scale_combo.addItem(f"±{uv} uV", float(uv))
-        self.scale_combo.setCurrentIndex(2)
+        self.scale_combo.setCurrentIndex(2)  # ±50 uV default clinical sensitivity
         self.scale_combo.currentIndexChanged.connect(self._on_view_changed)
         dsp_form.addRow(self.lbl_scale, self.scale_combo)
 
@@ -231,7 +238,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.win_combo = QtWidgets.QComboBox()
         for sec in (2.0, 5.0, 10.0, 15.0):
             self.win_combo.addItem("", sec)
-        self.win_combo.setCurrentIndex(1)
+        self.win_combo.setCurrentIndex(2)  # 10s default clinical EEG page
         self.win_combo.currentIndexChanged.connect(self._on_view_changed)
         dsp_form.addRow(self.lbl_win, self.win_combo)
 
@@ -243,6 +250,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ch_view_combo.addItem("", list(range(0, 8)))
         self.ch_view_combo.currentIndexChanged.connect(self._on_view_changed)
         dsp_form.addRow(self.lbl_ch_view, self.ch_view_combo)
+
+        self.lbl_theme = QtWidgets.QLabel()
+        self.theme_combo = QtWidgets.QComboBox()
+        self.theme_combo.addItem("", "paper")
+        self.theme_combo.addItem("", "dark")
+        t_idx = self.theme_combo.findData(self._theme_name)
+        if t_idx >= 0:
+            self.theme_combo.setCurrentIndex(t_idx)
+        self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
+        dsp_form.addRow(self.lbl_theme, self.theme_combo)
         sb_layout.addWidget(self.dsp_box)
 
         # Hardware & Config Tools
@@ -294,7 +311,7 @@ class MainWindow(QtWidgets.QMainWindow):
         sb_layout.addWidget(self.tel_box)
 
         sb_layout.addStretch(1)
-        splitter.addWidget(sidebar)
+        splitter.addWidget(self.sidebar)
 
         # Center Tabs
         self.tabs = QtWidgets.QTabWidget()
@@ -312,12 +329,17 @@ class MainWindow(QtWidgets.QMainWindow):
         splitter.addWidget(self.tabs)
         splitter.setStretchFactor(1, 1)
 
+        self.waveform_widget.set_theme(self._theme_name)
+        self.spectrum_widget.set_theme(self._theme_name)
         self._on_iface_changed()
 
     def retranslate_ui(self) -> None:
         """Apply active language across all widgets immediately without restart."""
         self.setWindowTitle(tr("app.title"))
         self.lbl_lang.setText(tr("toolbar.language"))
+        self.btn_toggle_sidebar.setText(
+            tr("toolbar.show_sidebar") if self.btn_toggle_sidebar.isChecked() else tr("toolbar.hide_sidebar")
+        )
         self.lbl_iface.setText(tr("toolbar.interface"))
         self.iface_combo.setItemText(0, tr("iface.sim"))
         self.iface_combo.setItemText(1, tr("iface.usb"))
@@ -357,6 +379,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ch_view_combo.setItemText(1, tr("dsp.view_ch1_16"))
         self.ch_view_combo.setItemText(2, tr("dsp.view_ch17_32"))
         self.ch_view_combo.setItemText(3, tr("dsp.view_ch1_8"))
+        self.lbl_theme.setText(tr("dsp.theme"))
+        self.theme_combo.setItemText(0, tr("theme.paper"))
+        self.theme_combo.setItemText(1, tr("theme.dark"))
 
         self.hw_box.setTitle(tr("hw.group"))
         self.btn_ch_cfg.setText(tr("hw.ch_cfg"))
@@ -392,6 +417,20 @@ class MainWindow(QtWidgets.QMainWindow):
         i18n.set_language(lang)
         self._settings.setValue("ui/language", lang)
         self.retranslate_ui()
+
+    def _on_theme_changed(self) -> None:
+        theme = str(self.theme_combo.currentData())
+        self._theme_name = "paper" if theme == "paper" else "dark"
+        self._settings.setValue("ui/theme", self._theme_name)
+        self.setStyleSheet(get_stylesheet(self._theme_name))
+        self.waveform_widget.set_theme(self._theme_name)
+        self.spectrum_widget.set_theme(self._theme_name)
+
+    def _on_toggle_sidebar(self, hidden: bool) -> None:
+        self.sidebar.setVisible(not hidden)
+        self.btn_toggle_sidebar.setText(
+            tr("toolbar.show_sidebar") if hidden else tr("toolbar.hide_sidebar")
+        )
 
     def _connect_signals(self) -> None:
         self._sig_ascii.connect(self._append_console)
