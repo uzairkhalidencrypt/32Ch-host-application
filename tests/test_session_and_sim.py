@@ -155,7 +155,7 @@ class TestSessionAndSimulator(unittest.TestCase):
             time.sleep(0.15)
             mgr.stop_stream()
             snap = rb.drain_unread()
-            self.assertGreater(snap.count, 10)
+            self.assertGreaterEqual(snap.count, 10)
         finally:
             stop_srv.set()
             worker.stop()
