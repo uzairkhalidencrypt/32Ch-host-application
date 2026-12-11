@@ -1,0 +1,6 @@
+{
+  "name": "EEG-32CH Desktop Host",
+  "description": "Production-grade Python 3.11+ PyQt6 Desktop Host Application for 32-Channel Biomedical EEG Acquisition (STM32H743 + 4x ADS1299 + ESP32-C3).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
